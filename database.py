@@ -1,3 +1,4 @@
+#Base de datos sql server desarrollado por jose villa gutierrez 
 from collections import Counter
 from datetime import datetime
 import hashlib
