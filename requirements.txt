@@ -1,0 +1,5 @@
+pyodbc
+Pillow
+matplotlib
+python-docx
+openpyxl
