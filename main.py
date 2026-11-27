@@ -2422,41 +2422,54 @@ class LicoreriaApp:
         self.procesar_registro_venta(metodo_pago="EFECTIVO", pago_efectivo=pago, referencia_pago="")
 
     def procesar_registro_venta(self, metodo_pago, pago_efectivo, referencia_pago):
-        turno_abierto = self.db.obtener_turno_abierto()
-        turno_id = turno_abierto["id"] if turno_abierto else None
-        cli_obj = self.mapa_clientes_pos.get(self.combo_cliente_pos.get())
-        cliente_id = cli_obj["id"] if cli_obj else None
-        cliente_nombre = cli_obj["nombre"] if cli_obj else "Cliente General (Mostrador)"
+        """Registra la venta y genera/abre el comprobante sin ocultar errores."""
+        try:
+            turno_abierto = self.db.obtener_turno_abierto()
+            turno_id = turno_abierto["id"] if turno_abierto else None
+            cli_obj = self.mapa_clientes_pos.get(self.combo_cliente_pos.get())
+            cliente_id = cli_obj["id"] if cli_obj else None
+            cliente_nombre = cli_obj["nombre"] if cli_obj else "Cliente General (Mostrador)"
 
-        total = sum(i["precio"] * i["cantidad"] for i in self.carrito)
-        cambio = max(0.0, pago_efectivo - total) if metodo_pago == "EFECTIVO" else 0.0
-        items_copia = [dict(i) for i in self.carrito]
+            total = sum(float(i["precio"]) * int(i["cantidad"]) for i in self.carrito)
+            cambio = max(0.0, float(pago_efectivo) - total) if metodo_pago == "EFECTIVO" else 0.0
+            items_copia = [dict(i) for i in self.carrito]
 
-        venta_id, fecha_str, total_venta = self.db.registrar_venta(
-            self.usuario_actual["nombre"],
-            self.carrito,
-            metodo_pago=metodo_pago,
-            referencia_pago=referencia_pago,
-            turno_id=turno_id,
-            cliente_id=cliente_id,
-            cliente_nombre=cliente_nombre,
-        )
-        self.generar_ticket_txt(
-            venta_id,
-            fecha_str,
-            self.usuario_actual["nombre"],
-            cliente_nombre,
-            items_copia,
-            total_venta,
-            pago_efectivo,
-            cambio,
-            metodo_pago,
-            referencia_pago,
-        )
-        messagebox.showinfo(
-            "Venta Registrada",
-            f"Ticket #{venta_id:04d} registrado en VERDECITO RV.\nCliente: {cliente_nombre}\nTotal: Bs {total_venta:.2f}\nCambio: Bs {cambio:.2f}",
-        )
+            venta_id, fecha_str, total_venta = self.db.registrar_venta(
+                self.usuario_actual["nombre"],
+                self.carrito,
+                metodo_pago=metodo_pago,
+                referencia_pago=referencia_pago,
+                turno_id=turno_id,
+                cliente_id=cliente_id,
+                cliente_nombre=cliente_nombre,
+            )
+        except Exception as err:
+            messagebox.showerror(
+                "No se pudo registrar la venta",
+                f"La venta no se completó. Revisa la conexión y los datos.\\n\\nDetalle: {err}",
+                parent=self.root,
+            )
+            return
+
+        # La venta ya está registrada: un fallo del archivo no debe duplicar el cobro.
+        ruta_ticket = ""
+        error_ticket = ""
+        try:
+            ruta_ticket = self.generar_ticket_txt(
+                venta_id,
+                fecha_str,
+                self.usuario_actual["nombre"],
+                cliente_nombre,
+                items_copia,
+                total_venta,
+                pago_efectivo,
+                cambio,
+                metodo_pago,
+                referencia_pago,
+            )
+        except Exception as err:
+            error_ticket = str(err)
+
         self.carrito.clear()
         self.entry_pago.delete(0, tk.END)
         self.actualizar_tabla_carrito()
@@ -2465,6 +2478,41 @@ class LicoreriaApp:
         if self.usuario_actual["rol"] == "DUEÑO":
             self.actualizar_tablas_dueno()
             self.actualizar_estadisticas()
+
+        if ruta_ticket:
+            try:
+                if os.name == "nt":
+                    os.startfile(os.path.normpath(ruta_ticket))
+                else:
+                    import subprocess
+                    import sys
+                    if sys.platform == "darwin":
+                        subprocess.Popen(["open", ruta_ticket])
+                    else:
+                        subprocess.Popen(["xdg-open", ruta_ticket])
+            except Exception as err:
+                messagebox.showwarning(
+                    "Venta registrada; ticket guardado",
+                    f"La venta #{venta_id:04d} se registró correctamente, pero no se pudo abrir el ticket.\\n\\n"
+                    f"Puedes abrirlo manualmente desde:\\n{ruta_ticket}\\n\\nDetalle: {err}",
+                    parent=self.root,
+                )
+                return
+            messagebox.showinfo(
+                "Venta registrada",
+                f"Ticket #{venta_id:04d} generado y abierto.\\n"
+                f"Cliente: {cliente_nombre}\\nTotal: Bs {float(total_venta):.2f}\\n"
+                f"Cambio: Bs {cambio:.2f}\\n\\n"
+                f"Archivo: {ruta_ticket}",
+                parent=self.root,
+            )
+        else:
+            messagebox.showwarning(
+                "Venta registrada; ticket pendiente",
+                f"La venta #{venta_id:04d} se registró, pero no se pudo crear el ticket.\\n"
+                f"Detalle: {error_ticket}\\n\\nNo vuelvas a cobrar esta venta.",
+                parent=self.root,
+            )
 
     # ==================== PESTAÑA 2: INVENTARIO ====================
     def construir_tab_inventario(self, parent):
